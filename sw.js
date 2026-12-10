@@ -1,6 +1,6 @@
 /* Bump CACHE whenever you ship. The page loads network-first, so anyone online
    gets the new version next time they open the app; offline falls back to cache. */
-var CACHE='solstice-v3';
+var CACHE='solstice-v4';
 var ASSETS=['./','index.html','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png','icon-512-maskable.png'];
 self.addEventListener('install',function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){ return c.addAll(ASSETS); }).then(function(){ return self.skipWaiting(); }));

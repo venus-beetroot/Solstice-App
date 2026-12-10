@@ -12,7 +12,7 @@ Solstice is a single HTML file with no framework and no build step, the same as 
 
 **Activities.** Each one has a name, a category (Study, Exercise, Chores, Rest, Social, Other, all editable), a date, an optional start time, a length and an optional reminder. Study activities can also carry a subject and an Orbit link.
 
-**Repeats.** Every day, weekdays, weekends or chosen days, until a set date (the day before term, by default). Editing or deleting a repeating activity asks whether to change just that day, that day and later ones, or the whole series. Deleting a whole series keeps the days you already ticked, so your streaks and totals stay honest.
+**Repeats.** Every day, weekdays, weekends, weekly on chosen days, or fortnightly on chosen days, until a set date (the day before term, by default). Fortnightly counts from the week the activity starts, and the form lists the first few dates so you can check it lands on the right weeks. Editing or deleting a repeating activity asks whether to change just that day, that day and later ones, or the whole series. Deleting a whole series keeps the days you already ticked, so your streaks and totals stay honest.
 
 **Day templates.** Save a day you liked and drop it onto another day, the rest of a week's weekdays, or every day of a week. Two starters are included: Study day and Light day.
 

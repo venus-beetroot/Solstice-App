@@ -648,7 +648,8 @@ function endT(a){ return a.start? minToT(tmin(a.start)+a.dur) : ''; }
 function holEnd(){ return addDays(S.settings.termStart,-1); }
 
 /* ================= activities ================= */
-var REP_LABEL={daily:'Every day',weekdays:'Weekdays',weekends:'Weekends',days:'Chosen days'};
+var REP_LABEL={daily:'Every day',weekdays:'Weekdays',weekends:'Weekends',days:'Weekly',fortnightly:'Fortnightly'};
+function hasDays(f){ return f==='days'||f==='fortnightly'; }
 function ruleDays(rep){
   if(!rep) return [];
   if(rep.freq==='daily') return [0,1,2,3,4,5,6];
@@ -660,20 +661,25 @@ function ruleDays(rep){
 function normRep(r){
   if(!r||!r.freq) return null;
   var o={freq:r.freq};
-  if(r.freq==='days') o.days=(r.days||[]).slice().sort();
+  if(hasDays(r.freq)) o.days=(r.days||[]).slice().sort();
   o.until=r.until;
   return o;
 }
 function seriesDates(from,rep){
   var out=[], days=ruleDays(rep), d=from, guard=0;
   if(!days.length||!isDate(rep.until)) return [from];
-  while(d<=rep.until && out.length<200 && guard<800){ if(days.indexOf(dow(d))>=0) out.push(d); d=addDays(d,1); guard++; }
+  /* fortnightly: only weeks an even number of weeks after the starting week */
+  var anchor=weekStart(from), fort=rep.freq==='fortnightly';
+  while(d<=rep.until && out.length<200 && guard<800){
+    if(days.indexOf(dow(d))>=0 && (!fort || Math.round(diffDays(anchor,weekStart(d))/7)%2===0)) out.push(d);
+    d=addDays(d,1); guard++;
+  }
   return out;
 }
 function repText(rep){
   if(!rep) return '';
   var base=REP_LABEL[rep.freq]||'Repeats';
-  if(rep.freq==='days') base=ruleDays(rep).sort(function(a,b){ return ((a+6)%7)-((b+6)%7); }).map(function(d){ return DOW[d]; }).join(', ');
+  if(hasDays(rep.freq)){ var dl=ruleDays(rep).sort(function(a,b){ return ((a+6)%7)-((b+6)%7); }).map(function(d){ return DOW[d]; }).join(', '); base=rep.freq==='fortnightly'? 'Fortnightly on '+dl : dl; }
   return base+' until '+fmtShort(rep.until);
 }
 function newAct(f){ return touch(Object.assign({id:uid(),done:false,doneAt:null,sid:null,rep:null},clone(f))); }
@@ -2029,10 +2035,14 @@ function openActivity(a,preset){
       }
       var fq=rep? rep.freq : '';
       h+='<div class="f-block"><label class="f" for="f-rep">Repeat</label><div class="f-row" style="gap:8px"><select id="f-rep">'+
-        [['','Does not repeat'],['daily','Every day'],['weekdays','Weekdays'],['weekends','Weekends'],['days','Chosen days']].map(function(o){ return '<option value="'+o[0]+'"'+(fq===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>'+
+        [['','Does not repeat'],['daily','Every day'],['weekdays','Weekdays'],['weekends','Weekends'],['days','Weekly'],['fortnightly','Fortnightly']].map(function(o){ return '<option value="'+o[0]+'"'+(fq===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>'+
         (rep? '<div>'+dateField('f-until',rep.until||holEnd(),'Repeat until')+'</div>' : '<span></span>')+'</div>';
-      if(rep&&rep.freq==='days') h+='<div class="picks" style="margin-top:9px">'+[1,2,3,4,5,6,0].map(function(d){ return '<button type="button" class="pick day'+((rep.days||[]).indexOf(d)>=0?' on':'')+'" data-m="day" data-v="'+d+'">'+DOW[d].slice(0,2)+'</button>'; }).join('')+'</div>';
-      if(rep){ var n=seriesDates(st.date,rep).length; h+='<p class="f-hint">'+(isNew||!a.sid? 'Makes '+plural(n,'activity','activities')+', ' : 'Runs ')+'until '+fmtDay(rep.until||holEnd())+'.</p>'; }
+      if(rep&&hasDays(rep.freq)) h+='<div class="picks" style="margin-top:9px">'+[1,2,3,4,5,6,0].map(function(d){ return '<button type="button" class="pick day'+((rep.days||[]).indexOf(d)>=0?' on':'')+'" data-m="day" data-v="'+d+'">'+DOW[d].slice(0,2)+'</button>'; }).join('')+'</div>';
+      if(rep){
+        var sd=seriesDates(st.date,rep), n=sd.length, hint=(isNew||!a.sid? 'Makes '+plural(n,'activity','activities')+', ' : 'Runs ')+'until '+fmtDay(rep.until||holEnd())+'.';
+        if(rep.freq==='fortnightly'&&n) hint+=' Every second week: '+sd.slice(0,3).map(fmtDay).join(', ')+(n>3? ' and so on.' : '.');
+        h+='<p class="f-hint">'+hint+'</p>';
+      }
       h+='</div>';
       h+='<div class="f-block"><label class="f" for="f-notes">Notes</label><textarea id="f-notes" rows="2" placeholder="Optional">'+esc(st.notes)+'</textarea></div>';
       if(a&&a.sid){
@@ -2054,7 +2064,7 @@ function openActivity(a,preset){
       st.notes=val(sh,'#f-notes');
       var fq=val(sh,'#f-rep');
       if(!fq) rep=null;
-      else { rep=rep||{}; rep.freq=fq; var u=val(sh,'#f-until'); rep.until=isDate(u)? u : (rep.until||holEnd()); if(fq==='days'&&!(rep.days&&rep.days.length)) rep.days=[dow(st.date)]; }
+      else { rep=rep||{}; rep.freq=fq; var u=val(sh,'#f-until'); rep.until=isDate(u)? u : (rep.until||holEnd()); }
       var lk=sh.querySelector('#f-link');
       if(lk){
         var v=lk.value;
@@ -2072,7 +2082,7 @@ function openActivity(a,preset){
       }
       if(rep){
         if(!isDate(rep.until)||rep.until<st.date){ toast('The repeat has to end on or after '+fmtShort(st.date)); return; }
-        if(rep.freq==='days'&&!(rep.days&&rep.days.length)){ toast('Pick at least one day'); return; }
+        if(hasDays(rep.freq)&&!(rep.days&&rep.days.length)){ toast('Pick at least one day'); return; }
       }
       var f={title:st.title.trim().slice(0,80),cat:st.cat,subj:k==='study'? String(st.subj||'').trim() : '',date:st.date,start:st.start||'',dur:st.dur,
         remind:st.start? st.remind : null,notes:String(st.notes||'').trim(),link:(k==='study'||(st.link&&st.link.t==='workout'))? st.link : null};
@@ -2109,6 +2119,7 @@ function openActivity(a,preset){
       }
       if(id==='f-rep'||id==='f-start'||id==='f-date'||id==='f-until'){
         var hadStart=!!st.start; read();
+        if(id==='f-rep' && rep && hasDays(rep.freq) && !(rep.days&&rep.days.length)) rep.days=[dow(st.date)];
         if(id==='f-start' && st.start && !hadStart && st.remind==null) st.remind=10;
         draw();
       }
