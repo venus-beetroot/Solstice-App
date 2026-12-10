@@ -22,6 +22,12 @@ Solstice is a single HTML file with no framework and no build step, the same as 
 
 **Goals.** Targets in hours or sessions, over the whole holidays or every week, optionally limited to one category or one subject. The bar shows done (solid) and planned but not done (striped), with pace: on track or behind, how much a week you need from here, and whether your plan covers the target.
 
+**Train.** A daily bodyweight routine that needs only the floor and a wall, aimed at fat loss, muscle and posture. Monday to Saturday alternate Workout A (push-ups, squats, pike push-ups, lunges, dead bugs) and Workout B (glute bridges, single-leg deadlifts, reverse snow angels, side planks, bird dogs). Sunday is a recovery and mobility day. Every session has a warm-up, strength sets, a posture block (wall angels, chin tucks, chest and hip flexor stretches) and, on A and B, a 7 minute finisher. A full session is about 40 minutes; the short version is about 25.
+
+- Every strength move has 3 to 5 levels, from wall push-ups up to archer push-ups, for example. When every set hits the top of the rep range two sessions running (or straight away if you rate it Easy), the summary offers the next level. Missing the bottom of the range twice offers a step down.
+- The guided player runs the timers for you, with countdown beeps, a side-switch cue, rest timers, a stopwatch for holds, and a rep counter that remembers last session's numbers. Your screen stays on while it runs.
+- Saving a workout ticks off that day's workout block, or adds a finished Exercise activity, so it counts towards streaks, weekly totals and goals. "Add daily" on the Train tab schedules it every day with a reminder.
+
 **Reminders.** An in-app banner with Done and Snooze buttons, plus a system notification if you turn them on in Settings. See the limits below.
 
 ## Orbit link
