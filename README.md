@@ -73,6 +73,10 @@ Until this is run, signing in still links Orbit, and the holiday plan stays on t
 
 Web apps can't run in the background on iOS, and there is no way to schedule a notification for later without a push server. So reminders fire while Solstice is open, or the next time you open it within the activity's time window. If that turns out not to be enough, the fix is either a small push server or an "add to calendar" export so your phone's calendar does the alerting.
 
+## Dates
+
+Date fields use Solstice's own calendar by default, the same fix Orbit uses. Some browsers show a date picker that never hands the chosen date back to the page, so the field looks like it worked but nothing saves. Tapping a date opens a month view with your holidays shaded, plus a Today button. If you'd rather have the browser's picker, switch it per device in Settings, under Appearance, "Date picker on this device".
+
 ## Holiday dates
 
 The defaults are NSW public schools (Eastern division): holidays from Friday 18 December 2026, students back Wednesday 3 February 2027. Many private and Catholic schools return around 28 January, so set your own dates in Settings.

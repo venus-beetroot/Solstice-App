@@ -440,6 +440,25 @@ details.how .cues{color:var(--haze)}
 .tiles3 .tile .n small{display:block;margin:2px 0 0}
 details.how p.avoid{color:var(--warn);font-size:13px}
 
+/* ---------- Solstice's calendar (same as Orbit's) ---------- */
+input.odate{cursor:pointer;padding-right:34px;background-repeat:no-repeat;background-position:right 11px center;caret-color:transparent;
+  background-image:url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="%23808ba3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M8 2.5v4M16 2.5v4M3.5 10h17"/></svg>')}
+.dp{position:fixed;z-index:95;width:284px;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-md);padding:10px 10px 6px;animation:pop .22s var(--ease) both}
+.dp-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.dp-head b{font-size:14px;font-weight:700}
+.dp-head .icon-btn{width:34px;height:34px}
+.dp-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+.dp-wd{font-family:var(--mono);font-size:10px;letter-spacing:.08em;color:var(--haze);text-align:center;padding:4px 0}
+.dp-day{height:36px;border-radius:10px;font-size:14px;font-variant-numeric:tabular-nums;color:var(--ink);transition:background .15s ease,color .15s ease,transform .15s var(--ease)}
+.dp-day.hol{background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.dp-day:hover{background:var(--panel2)}
+.dp-day:active{transform:scale(.92)}
+.dp-day.today{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--ice) 55%,transparent);font-weight:700}
+.dp-day.on{background:var(--ice);color:var(--ice-ink);font-weight:700;box-shadow:none}
+.dp-foot{display:flex;justify-content:space-between;align-items:center;margin-top:4px;border-top:1px solid var(--line);padding-top:4px}
+.dp-key{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--haze);padding-left:4px}
+.dp-key i{width:12px;height:12px;border-radius:4px;background:color-mix(in srgb,var(--warn) 22%,transparent)}
+
 </style>
 </head>
 <body>
@@ -1579,6 +1598,86 @@ function paintSync(){
   b.style.setProperty('--sd',c); b.title=syncState.msg;
 }
 
+/* ================= Solstice's own calendar =================
+   The same fix as Orbit: some browsers show a date picker that never hands the
+   chosen date back to the page. Here it is the default: date fields are a
+   read-only box that opens this calendar. Settings can switch a device back to
+   the browser's own picker. */
+var DP_KEY='solstice.datepicker', dpEl=null, dpInput=null, dpView=null;
+function dpMode(){ try{ var v=localStorage.getItem(DP_KEY); if(v==='app'||v==='native') return v; }catch(e){} return 'app'; }
+function setDpMode(m){ try{ localStorage.setItem(DP_KEY,m); }catch(e){} }
+function fmtFull(iso){ if(!isDate(iso)) return ''; var d=pd(iso); return DOW[d.getDay()]+' '+d.getDate()+' '+MON[d.getMonth()]+(Math.abs(diffDays(today(),iso))>300? ' '+d.getFullYear() : ''); }
+function dateFor(id){ return dpMode()==='native'? id : id+'-v'; }
+function dateField(id,value,label){
+  var al=label? ' aria-label="'+esc(label)+'"' : '';
+  if(dpMode()==='native') return '<input type="date" id="'+id+'" value="'+esc(value||'')+'"'+al+'>';
+  return '<input type="text" class="odate" id="'+id+'-v" readonly value="'+esc(fmtFull(value))+'" placeholder="Choose a date" aria-haspopup="dialog"'+al+'>'+
+    '<input type="hidden" id="'+id+'" value="'+esc(value||'')+'">';
+}
+function dpOpen(inp){
+  dpClose(); dpInput=inp;
+  var hv=inp.nextElementSibling? inp.nextElementSibling.value : '', d=pd(isDate(hv)? hv : today());
+  dpView={y:d.getFullYear(),m:d.getMonth()};
+  dpEl=document.createElement('div'); dpEl.className='dp'; dpEl.setAttribute('role','dialog'); dpEl.setAttribute('aria-label','Choose a date');
+  document.body.appendChild(dpEl); dpRender(); dpPlace();
+  var on=dpEl.querySelector('.dp-day.on')||dpEl.querySelector('.dp-day.today')||dpEl.querySelector('.dp-day');
+  if(on) on.focus({preventScroll:true});
+}
+function dpPlace(){
+  if(!dpEl||!dpInput) return;
+  var r=dpInput.getBoundingClientRect(), w=dpEl.offsetWidth, h=dpEl.offsetHeight;
+  var left=Math.min(Math.max(8,r.left),window.innerWidth-w-8), top=r.bottom+6;
+  if(top+h>window.innerHeight-8) top=Math.max(8,r.top-h-6);
+  dpEl.style.left=left+'px'; dpEl.style.top=top+'px';
+}
+function dpRender(){
+  var y=dpView.y, m=dpView.m, first=new Date(y,m,1), lead=(first.getDay()+6)%7, n=new Date(y,m+1,0).getDate();
+  var sel=dpInput.nextElementSibling.value, t=today(), hs=S.settings.holStart, he=holEnd();
+  var h='<div class="dp-head"><button type="button" class="icon-btn" data-dp="prev" aria-label="Previous month">'+ic('left',15)+'</button>'+
+    '<b>'+MONL[m]+' '+y+'</b><button type="button" class="icon-btn" data-dp="next" aria-label="Next month">'+ic('right',15)+'</button></div>'+
+    '<div class="dp-grid">'+['M','T','W','T','F','S','S'].map(function(x){ return '<span class="dp-wd">'+x+'</span>'; }).join('');
+  for(var i=0;i<lead;i++) h+='<span></span>';
+  for(var dd=1;dd<=n;dd++){
+    var iso=y+'-'+pad(m+1)+'-'+pad(dd);
+    h+='<button type="button" class="dp-day'+(iso===sel?' on':'')+(iso===t?' today':'')+(iso>=hs&&iso<=he?' hol':'')+'" data-dp="pick" data-v="'+iso+'" aria-label="'+fmtLong(iso)+'">'+dd+'</button>';
+  }
+  h+='</div><div class="dp-foot"><span class="dp-key"><i></i>Holidays</span><button type="button" class="btn ghost sm" data-dp="today">Today</button></div>';
+  dpEl.innerHTML=h;
+}
+function dpSet(iso){
+  var inp=dpInput, hid=inp&&inp.nextElementSibling; dpClose(); if(!hid) return;
+  hid.value=iso; inp.value=fmtFull(iso);
+  hid.dispatchEvent(new Event('change',{bubbles:true}));
+}
+function dpClose(){ if(dpEl){ dpEl.remove(); dpEl=null; } dpInput=null; }
+document.addEventListener('click',function(e){
+  var t=e.target;
+  if(dpEl && dpEl.contains(t)){
+    e.stopPropagation();
+    var b=t.closest('[data-dp]'); if(!b) return;
+    var a=b.dataset.dp;
+    if(a==='prev'||a==='next'){ dpView.m+=a==='next'? 1 : -1; if(dpView.m<0){ dpView.m=11; dpView.y--; } if(dpView.m>11){ dpView.m=0; dpView.y++; } dpRender(); dpPlace(); }
+    else if(a==='pick') dpSet(b.dataset.v);
+    else if(a==='today') dpSet(today());
+    return;
+  }
+  if(t.classList && t.classList.contains('odate')){ e.stopPropagation(); if(dpInput===t) dpClose(); else dpOpen(t); return; }
+  if(dpEl) dpClose();
+  /* browser picker on desktop: a click anywhere on the field opens it, not only the small icon */
+  if(t.matches && t.matches('input[type=date],input[type=time]') && typeof t.showPicker==='function' && !(window.matchMedia && matchMedia('(pointer: coarse)').matches)){ try{ t.showPicker(); }catch(err){} }
+},true);
+document.addEventListener('keydown',function(e){
+  if(dpEl && e.key==='Escape'){ e.stopPropagation(); e.preventDefault(); var i=dpInput; dpClose(); if(i) i.focus(); return; }
+  if(e.target.classList && e.target.classList.contains('odate') && (e.key==='Enter'||e.key===' '||e.key==='ArrowDown')){ e.preventDefault(); e.stopPropagation(); dpOpen(e.target); return; }
+  if(dpEl && dpEl.contains(e.target) && /^Arrow/.test(e.key)){
+    var days=[].slice.call(dpEl.querySelectorAll('.dp-day')), i2=days.indexOf(e.target); if(i2<0) return;
+    var j=i2+{ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[e.key];
+    e.preventDefault(); e.stopPropagation(); if(j>=0 && j<days.length) days[j].focus();
+  }
+},true);
+window.addEventListener('resize',dpPlace);
+document.addEventListener('scroll',function(e){ if(dpEl && !dpEl.contains(e.target)) dpPlace(); },true);
+
 /* ================= header ================= */
 var TABS=[{k:'today',l:'Today'},{k:'week',l:'Week'},{k:'train',l:'Train'},{k:'goals',l:'Goals'},{k:'orbit',l:'Orbit'}];
 function unplannedAsgCount(){
@@ -1917,7 +2016,7 @@ function openActivity(a,preset){
           '<datalist id="f-subjs">'+subjects().map(function(t){ return '<option value="'+esc(t)+'">'; }).join('')+'</datalist></div>'+
           '<div class="f-block"><label class="f" for="f-link">Orbit link</label><select id="f-link">'+linkOptions()+'</select></div></div>';
       }
-      h+='<div class="f-row"><div class="f-block"><label class="f" for="f-date">Date</label><input type="date" id="f-date" value="'+st.date+'"></div>'+
+      h+='<div class="f-row"><div class="f-block"><label class="f" for="'+dateFor('f-date')+'">Date</label>'+dateField('f-date',st.date)+'</div>'+
         '<div class="f-block"><label class="f" for="f-start">Start time</label><div class="inline"><input type="time" id="f-start" value="'+st.start+'" step="300">'+
         (st.start? '<button type="button" class="pick" data-m="anytime" title="Clear time">'+ic('x',13)+'</button>' : '')+'</div></div></div>';
       if(!st.start) h+='<p class="f-hint" style="margin:-8px 0 14px">No start time means it sits under Anytime. Add a time to get a reminder.</p>';
@@ -1931,7 +2030,7 @@ function openActivity(a,preset){
       var fq=rep? rep.freq : '';
       h+='<div class="f-block"><label class="f" for="f-rep">Repeat</label><div class="f-row" style="gap:8px"><select id="f-rep">'+
         [['','Does not repeat'],['daily','Every day'],['weekdays','Weekdays'],['weekends','Weekends'],['days','Chosen days']].map(function(o){ return '<option value="'+o[0]+'"'+(fq===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>'+
-        (rep? '<input type="date" id="f-until" value="'+(rep.until||holEnd())+'" aria-label="Repeat until">' : '<span></span>')+'</div>';
+        (rep? '<div>'+dateField('f-until',rep.until||holEnd(),'Repeat until')+'</div>' : '<span></span>')+'</div>';
       if(rep&&rep.freq==='days') h+='<div class="picks" style="margin-top:9px">'+[1,2,3,4,5,6,0].map(function(d){ return '<button type="button" class="pick day'+((rep.days||[]).indexOf(d)>=0?' on':'')+'" data-m="day" data-v="'+d+'">'+DOW[d].slice(0,2)+'</button>'; }).join('')+'</div>';
       if(rep){ var n=seriesDates(st.date,rep).length; h+='<p class="f-hint">'+(isNew||!a.sid? 'Makes '+plural(n,'activity','activities')+', ' : 'Runs ')+'until '+fmtDay(rep.until||holEnd())+'.</p>'; }
       h+='</div>';
@@ -2222,8 +2321,8 @@ function openSettings(){
         h+='<p class="f-hint" style="margin:0 0 10px">Everything is saved on this device. Sign in with your Orbit account to link Orbit and sync between devices.</p><button class="btn sm primary" data-m="signin">Sign in with Orbit</button>';
       }
       h+='</div>';
-      h+='<div class="sec"><h3>'+ic('sun',15)+' Holidays</h3><div class="f-row"><div class="f-block"><label class="f" for="s-hs">First day of holidays</label><input type="date" id="s-hs" value="'+set.holStart+'"></div>'+
-        '<div class="f-block"><label class="f" for="s-ts">Back at school</label><input type="date" id="s-ts" value="'+set.termStart+'"></div></div>'+
+      h+='<div class="sec"><h3>'+ic('sun',15)+' Holidays</h3><div class="f-row"><div class="f-block"><label class="f" for="'+dateFor('s-hs')+'">First day of holidays</label>'+dateField('s-hs',set.holStart)+'</div>'+
+        '<div class="f-block"><label class="f" for="'+dateFor('s-ts')+'">Back at school</label>'+dateField('s-ts',set.termStart)+'</div></div>'+
         '<p class="f-hint" style="margin-top:-6px">Defaults are NSW public schools (Eastern division): 18 Dec to 3 Feb. Private and Catholic schools often return around 28 Jan, so check yours.</p>'+
         '<div class="f-block" style="margin-top:12px"><label class="f" for="s-cap">Heavy day warning above</label><select id="s-cap">'+[4,5,6,7,8,9,10,11,12].map(function(n){ return '<option value="'+n*60+'"'+(set.cap===n*60?' selected':'')+'>'+n+' hours planned</option>'; }).join('')+'</select></div></div>';
       var canN='Notification' in window, perm=canN? Notification.permission : 'unsupported';
@@ -2233,7 +2332,9 @@ function openSettings(){
         '<p class="f-hint">Reminders fire while Solstice is open or was opened recently. iOS does not let web apps run in the background, so a reminder set for 3 pm will not buzz if the app has been closed all day.</p>'+
         '<button class="btn sm" data-m="test" style="margin-top:8px">Send a test reminder</button></div>';
       h+='<div class="sec"><h3>'+ic('moon',15)+' Appearance</h3><div class="seg" style="--n:3;--i:'+(['auto','dark','light'].indexOf(th))+'">'+
-        [['auto','Match system'],['dark','Dark'],['light','Light']].map(function(o){ return '<button type="button" class="'+(th===o[0]?'active':'')+'" data-m="theme" data-v="'+o[0]+'">'+o[1]+'</button>'; }).join('')+'</div></div>';
+        [['auto','Match system'],['dark','Dark'],['light','Light']].map(function(o){ return '<button type="button" class="'+(th===o[0]?'active':'')+'" data-m="theme" data-v="'+o[0]+'">'+o[1]+'</button>'; }).join('')+'</div>'+
+        '<div class="list-row" style="margin-top:12px;border:0;padding-bottom:0"><div class="grow"><div class="t">Date picker on this device</div><div class="s">Solstice\'s calendar works in every browser. The browser\'s own picker can fail to save dates in some.</div></div></div>'+
+        '<div class="seg" style="--n:2;--i:'+(dpMode()==='app'?0:1)+';margin-top:8px"><button type="button" class="'+(dpMode()==='app'?'active':'')+'" data-m="dp" data-v="app">Solstice calendar</button><button type="button" class="'+(dpMode()==='native'?'active':'')+'" data-m="dp" data-v="native">Browser picker</button></div></div>';
       h+='<div class="sec"><h3>'+ic('layers',15)+' Categories</h3><p class="f-hint" style="margin:-4px 0 10px">Tap a colour to change it. The type decides how the balance check reads your day.</p>';
       h+=S.cats.map(function(c){ return '<div class="cat-row '+hcls(c.hue)+'"><button class="swatch" data-m="hue" data-v="'+c.id+'" aria-label="Change colour"></button>'+
         '<input type="text" data-cat-name="'+c.id+'" value="'+esc(c.name)+'" maxlength="24" aria-label="Category name">'+
@@ -2256,6 +2357,7 @@ function openSettings(){
       if(m==='signout'){ signOut(); draw(); toast('Signed out. Your plan stays on this device.'); return; }
       if(m==='sync'){ syncAll().then(function(){ draw(); toast(syncState.k==='ok'?'Synced':syncState.msg); }); draw(); return; }
       if(m==='theme'){ S.ui.theme=v==='auto'? null : v; save('ui'); render(); draw(); return; }
+      if(m==='dp'){ setDpMode(v); dpClose(); draw(); toast(v==='app'? 'Using Solstice\'s calendar on this device' : 'Using the browser\'s date picker on this device'); return; }
       if(m==='test'){ var t={id:'test',title:'Test reminder',start:minToT(nowMin()),dur:30,cat:studyCatId(),date:today()}; showTest(t); return; }
       if(m==='hue'){ var c=catById(v); c.hue=((c.hue||0)+1)%10; touch(c); save(); render(); draw(); return; }
       if(m==='cat-add'){ var used=S.cats.map(function(c){ return c.hue; }), hue=[0,1,2,3,4,5,6,7,8,9].find(function(x){ return used.indexOf(x)<0; }); S.cats.push(touch({id:uid(),name:'New category',hue:hue==null?7:hue,kind:'other'})); save(); render(); draw(); return; }
