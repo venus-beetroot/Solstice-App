@@ -1,0 +1,104 @@
+# Solstice
+
+**A day-by-day holiday planner for HSC and A Level students, built as Orbit's companion. Plan study, exercise, chores and rest, get reminders, track goals, and see what is due when term starts.**
+
+**[Open Solstice](https://venus-beetroot.github.io/Solstice-App/)** then add it to your home screen.
+
+Solstice is a single HTML file with no framework and no build step, the same as Orbit. It works offline, needs no account, and links to Orbit when you sign in with your Orbit account.
+
+## What it does
+
+**Today.** A countdown to the first day back, a strip of every day in the holidays, and the selected day's plan. Tick activities off, tap one to edit it, or use the bin icon to delete it (a toast lets you undo). An "Up next" card shows what is coming and how long until it starts.
+
+**Activities.** Each one has a name, a category (Study, Exercise, Chores, Rest, Social, Other, all editable), a date, an optional start time, a length and an optional reminder. Study activities can also carry a subject and an Orbit link.
+
+**Repeats.** Every day, weekdays, weekends or chosen days, until a set date (the day before term, by default). Editing or deleting a repeating activity asks whether to change just that day, that day and later ones, or the whole series. Deleting a whole series keeps the days you already ticked, so your streaks and totals stay honest.
+
+**Day templates.** Save a day you liked and drop it onto another day, the rest of a week's weekdays, or every day of a week. Two starters are included: Study day and Light day.
+
+**Balance check.** Each day shows planned time by category, done versus not yet done. Solstice flags heavy days (over a daily cap you set, 8 hours by default), days that are mostly study with no exercise, and three days in a row with no exercise planned.
+
+**Week.** Seven rows with a bar per day, totals per category compared with last week, and streaks (consecutive days with something ticked in a category).
+
+**Goals.** Targets in hours or sessions, over the whole holidays or every week, optionally limited to one category or one subject. The bar shows done (solid) and planned but not done (striped), with pace: on track or behind, how much a week you need from here, and whether your plan covers the target.
+
+**Reminders.** An in-app banner with Done and Snooze buttons, plus a system notification if you turn them on in Settings. See the limits below.
+
+## Orbit link
+
+Orbit is never changed. Solstice reads two things from it:
+
+1. **Assignments** that are not complete, with their due date shown as "week 2 of term" and a Plan button that creates a study block linked to that assignment. Each assignment shows how many blocks you have planned and how much you have done. The Orbit tab shows a badge for assignments due in the first four weeks of term with nothing planned.
+2. **Error log** mistakes that are not mastered, counted per subject, with a button to schedule a drill block.
+
+There are two ways the link works:
+
+| Situation | How Solstice reads Orbit |
+|-----------|--------------------------|
+| Signed in with the Orbit account | Reads the `orbit_profiles` row through Supabase. Works across devices and as installed apps. |
+| Not signed in, same browser | Reads Orbit's local storage directly. This only works because both apps are hosted on `venus-beetroot.github.io`, so they share an origin. |
+
+On iPhone and iPad, each home screen app gets its own storage, so two installed apps can't see each other locally. Signing in is the way to link them there.
+
+## Accounts and sync (optional)
+
+Solstice uses Orbit's Supabase project, so the same email and password work in both apps. One sign-in reads Orbit and syncs your holiday plan between devices.
+
+**One-time setup.** In the Supabase SQL Editor for the Orbit project, run:
+
+```sql
+create table if not exists solstice_profiles (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  data jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table solstice_profiles enable row level security;
+
+create policy "Users manage own holiday plan" on solstice_profiles
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+```
+
+Until this is run, signing in still links Orbit, and the holiday plan stays on the device. Settings says so.
+
+**How sync handles conflicts.** Every activity, goal, template and category carries its own timestamp. When two copies meet, the newer version of each item wins, and deletions are kept as tombstones so a delete on your phone removes the item on your iPad too. Edits to different items on different devices both survive. Only two edits to the same activity resolve to the more recent one.
+
+## Reminder limits
+
+Web apps can't run in the background on iOS, and there is no way to schedule a notification for later without a push server. So reminders fire while Solstice is open, or the next time you open it within the activity's time window. If that turns out not to be enough, the fix is either a small push server or an "add to calendar" export so your phone's calendar does the alerting.
+
+## Holiday dates
+
+The defaults are NSW public schools (Eastern division): holidays from Friday 18 December 2026, students back Wednesday 3 February 2027. Many private and Catholic schools return around 28 January, so set your own dates in Settings.
+
+## Install
+
+**iPhone and iPad:** open the link in Safari, tap Share, then **Add to Home Screen**. Do this before turning on notifications, as iOS only allows them for installed apps.
+
+**Mac:** Safari, File, **Add to Dock**. In Chrome or Edge, use the install icon in the address bar.
+
+**Windows and Android:** open in Chrome or Edge and use the install prompt.
+
+## Deploy
+
+1. Create a repository called `Solstice-App` under `venus-beetroot`.
+2. Upload every file in this folder to the root of the repository.
+3. In **Settings > Pages**, deploy from the `main` branch, root folder.
+4. It goes live at `https://venus-beetroot.github.io/Solstice-App/`.
+
+To ship an update, bump `CACHE` at the top of `sw.js`, then push. The page loads network-first, so anyone online gets the new version next time they open it.
+
+## Files
+
+```
+index.html            the whole app: UI, logic, themes, sync
+sw.js                 service worker: offline cache, notification taps
+manifest.webmanifest  install metadata
+icon-*.png            app icons
+```
+
+Useful places in `index.html`: `SYNC` holds the Supabase settings, `DEFAULT_HOL_START` and `DEFAULT_TERM` the default dates, `defaultCats` and `defaultTemplates` the starting categories and templates, `dayStats` the balance rules, and `goalProgress` the pace maths. To run it locally, use `python3 -m http.server 8000` in this folder and open http://localhost:8000.
+
+## Privacy
+
+Without an account, everything stays on the device in browser storage. With an account, the holiday plan is stored in the Orbit Supabase project under row-level security, so each account can only read and write its own row. Orbit data is fetched read-only and cached on the device. Backups (Settings, Export backup) are a complete copy of your plan.
