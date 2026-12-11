@@ -28,7 +28,7 @@ Solstice is a single HTML file with no framework and no build step, the same as 
 - The guided player runs the timers for you, with countdown beeps, a side-switch cue, rest timers, a stopwatch for holds, and a rep counter that remembers last session's numbers. Your screen stays on while it runs.
 - Saving a workout ticks off that day's workout block, or adds a finished Exercise activity, so it counts towards streaks, weekly totals and goals. "Add daily" on the Train tab schedules it every day with a reminder.
 
-**Reminders.** An in-app banner with Done and Snooze buttons, plus a system notification if you turn them on in Settings. See the limits below.
+**Reminders.** Push notifications that arrive even when Solstice is closed (see Push reminders below), plus an in-app banner with Done and Snooze while it is open.
 
 ## Orbit link
 
@@ -69,9 +69,21 @@ Until this is run, signing in still links Orbit, and the holiday plan stays on t
 
 **How sync handles conflicts.** Every activity, goal, template and category carries its own timestamp. When two copies meet, the newer version of each item wins, and deletions are kept as tombstones so a delete on your phone removes the item on your iPad too. Edits to different items on different devices both survive. Only two edits to the same activity resolve to the more recent one.
 
-## Reminder limits
+## Push reminders
 
-Web apps can't run in the background on iOS, and there is no way to schedule a notification for later without a push server. So reminders fire while Solstice is open, or the next time you open it within the activity's time window. If that turns out not to be enough, the fix is either a small push server or an "add to calendar" export so your phone's calendar does the alerting.
+With push on, reminders arrive even when Solstice is closed. Every minute Supabase checks your synced plan for reminders that are due and sends them through Apple's or Google's push service.
+
+**How it works.** When you turn on push in Settings, the device registers a private push address in the `solstice_push` table. A Supabase Cron job runs every minute; if a reminder is due, it calls the `solstice-push` Edge Function. The function encrypts the message (RFC 8291, aes128gcm), signs it (VAPID, RFC 8292) and posts it to the device's push service. Each reminder is marked as sent so it never goes out twice, and a device that has gone away is removed automatically.
+
+**No secrets to manage.** The signing key and the cron password are generated inside the Supabase project on first run and kept in Vault. Neither appears in this repo, and the app fetches the public half of the key from the function.
+
+**One-time setup** (in Orbit's Supabase project):
+
+1. SQL Editor: run [`supabase/setup.sql`](supabase/setup.sql). It is safe to run again, and it also creates the holiday sync table.
+2. Edge Functions: create a function named `solstice-push` from [`supabase/functions/solstice-push/index.ts`](supabase/functions/solstice-push/index.ts), then turn **JWT verification off** for it. The every-minute job sends no user token, so the function checks its callers itself: the job by its Vault password, a test push by the signed-in user's token.
+3. On each phone or iPad: add Solstice to the Home Screen, open it from there, sign in, and turn on Settings, Reminders, Push notifications. "Send a test push" checks the whole chain.
+
+**Limits.** Needs iOS 16.4 or later on iPhone and iPad, installed to the Home Screen. Reminders arrive within about a minute of their time, follow the plan as it syncs, and skip anything already ticked off. Without push, reminders only fire while Solstice is open, and a reminder that came due while it was closed shows as "Missed" when you return.
 
 ## Dates
 

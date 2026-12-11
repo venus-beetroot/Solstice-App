@@ -597,7 +597,7 @@ function blank(){ return {
   settings:{holStart:DEFAULT_HOL_START,termStart:DEFAULT_TERM,cap:480,at:''},
   cats:defaultCats(), acts:[], templates:defaultTemplates(), goals:[], dead:{}, wlog:[], wprog:[],
   orbit:null,               /* cached read-only snapshot of Orbit, never synced */
-  ui:{tab:'today',day:null,week:null,theme:null,notify:false,lastSync:null,wpick:null,wsound:true}
+  ui:{tab:'today',day:null,week:null,theme:null,notify:false,lastSync:null,wpick:null,wsound:true,push:false}
 }; }
 function normalize(p){
   if(!p||typeof p!=='object') p={};
@@ -904,12 +904,102 @@ function rest(method,table,query,body,retried){
   });
 }
 function signIn(email,pw){
-  return authCall('token?grant_type=password',{email:email,password:pw}).then(function(j){ setSession(j); return syncAll(true); });
+  return authCall('token?grant_type=password',{email:email,password:pw}).then(function(j){ setSession(j); refreshPush(); return syncAll(true); });
 }
 function signOut(){
-  setSession(null); syncState={k:'off',msg:'Not signed in'};
-  if(S.orbit && S.orbit.src==='account') S.orbit=null;
-  pullOrbitLocal(); writeLocal(); render();
+  /* stop pushes to this device before the account goes */
+  return (S.ui.push? disablePush() : Promise.resolve()).then(function(){
+    setSession(null); syncState={k:'off',msg:'Not signed in'};
+    if(S.orbit && S.orbit.src==='account') S.orbit=null;
+    pullOrbitLocal(); writeLocal(); render();
+  });
+}
+
+/* ================= push reminders =================
+   The phone registers a push address with Supabase. Every minute Supabase checks
+   the synced plan for reminders that are due and pushes them through Apple's or
+   Google's push service, so they arrive even when Solstice is closed. */
+var PUSH_FN=SYNC.url+'/functions/v1/solstice-push';
+function pushSupported(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+function isIOS(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1); }
+function isStandalone(){ return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone===true; }
+function keyBytes(b64){ var s=b64.replace(/-/g,'+').replace(/_/g,'/'); while(s.length%4) s+='='; var bin=atob(s), out=new Uint8Array(bin.length); for(var i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i); return out; }
+function deviceTz(){ try{ return Intl.DateTimeFormat().resolvedOptions().timeZone||'Australia/Sydney'; }catch(e){ return 'Australia/Sydney'; } }
+function pushOn(){ return !!S.ui.push && 'Notification' in window && Notification.permission==='granted'; }
+function saveSub(sub){
+  var s=getSession(), j=sub.toJSON();
+  return rest('POST','solstice_push','',{endpoint:j.endpoint,user_id:s.user.id,p256dh:j.keys.p256dh,auth:j.keys.auth,tz:deviceTz()});
+}
+/* the public half of the signing key lives on the server; cached so a tap never waits on it */
+var vapidMem=null;
+function getVapid(fresh){
+  if(!fresh){
+    if(vapidMem) return Promise.resolve(vapidMem);
+    try{ var c=localStorage.getItem('solstice.vapid'); if(c){ vapidMem=c; return Promise.resolve(c); } }catch(e){}
+  }
+  var s=getSession(), h={apikey:SYNC.key}; if(s) h['Authorization']='Bearer '+s.access_token;
+  return fetch(PUSH_FN+'?vapid=1',{headers:h}).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(j){
+      if(!r.ok||!j.publicKey) throw new Error(r.status===404? 'Push is not set up on the server yet.' : (j.error||j.message||'Could not reach the push server.'));
+      vapidMem=j.publicKey; try{ localStorage.setItem('solstice.vapid',j.publicKey); }catch(e){}
+      return j.publicKey;
+    });
+  });
+}
+function sameKey(sub,key){
+  var k=sub&&sub.options&&sub.options.applicationServerKey; if(!k) return true;
+  var a=new Uint8Array(k), b=keyBytes(key); if(a.length!==b.length) return false;
+  for(var i=0;i<a.length;i++){ if(a[i]!==b[i]) return false; } return true;
+}
+/* must be called straight from a tap: iOS only asks for permission inside one */
+function enablePush(){
+  if(!getSession()) return Promise.reject(new Error('Sign in with Orbit first.'));
+  if(!pushSupported()) return Promise.reject(new Error(isIOS()&&!isStandalone()? 'Add Solstice to your Home Screen, open it from there, then try again.' : 'This browser cannot receive push notifications.'));
+  var key;
+  return Notification.requestPermission().then(function(p){
+    if(p!=='granted') throw new Error(p==='denied'? 'Notifications are blocked for Solstice. Allow them in your phone settings.' : 'Notifications were not allowed.');
+    return getVapid();
+  }).then(function(k){ key=k; return navigator.serviceWorker.ready; }).then(function(reg){
+    return reg.pushManager.getSubscription().then(function(sub){
+      if(sub && !sameKey(sub,key)) return sub.unsubscribe().then(function(){ return null; });
+      return sub;
+    }).then(function(sub){ return sub || reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(key)}); });
+  }).then(saveSub).then(function(){ S.ui.push=true; writeLocal(); }).catch(function(e){
+    if(e && e.missing) throw new Error('Push is not set up on the server yet.');
+    throw e;
+  });
+}
+function disablePush(){
+  S.ui.push=false; writeLocal();
+  if(!pushSupported()) return Promise.resolve();
+  return navigator.serviceWorker.getRegistration().then(function(reg){ return reg && reg.pushManager.getSubscription(); }).then(function(sub){
+    if(!sub) return;
+    var gone=getSession()? rest('DELETE','solstice_push','?endpoint=eq.'+encodeURIComponent(sub.endpoint)).catch(function(){}) : Promise.resolve();
+    return gone.then(function(){ return sub.unsubscribe(); });
+  }).catch(function(){});
+}
+/* on start: keep this device registered (and its time zone current) */
+function refreshPush(){
+  if(!S.ui.push||!getSession()||!pushSupported()) return Promise.resolve();
+  if(Notification.permission!=='granted'){ S.ui.push=false; writeLocal(); return Promise.resolve(); }
+  var reg, key;
+  return getVapid(true).then(function(k){ key=k; return navigator.serviceWorker.ready; }).then(function(r){ reg=r; return reg.pushManager.getSubscription(); }).then(function(sub){
+    if(sub && sameKey(sub,key)) return saveSub(sub);
+    /* the server's key changed, or the subscription was lost: make a new one (permission is already granted) */
+    return (sub? sub.unsubscribe() : Promise.resolve()).then(function(){ return reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(key)}); }).then(saveSub);
+  }).catch(function(){});
+}
+function sendTestPush(retried){
+  var s=getSession(); if(!s) return Promise.reject(new Error('Sign in first.'));
+  return fetch(PUSH_FN,{method:'POST',headers:{'Content-Type':'application/json','apikey':SYNC.key,'Authorization':'Bearer '+s.access_token},body:'{}'}).then(function(r){
+    if(r.status===401 && !retried) return refreshSession().then(function(ok){ if(!ok) throw new Error('Session expired. Sign in again.'); return sendTestPush(true); });
+    return r.json().catch(function(){ return {}; }).then(function(j){
+      if(r.status===404 && !j.error) throw new Error('Push is not set up on the server yet.');
+      if(!r.ok) throw new Error(j.error||('Test failed ('+r.status+')'));
+      if(!j.sent) throw new Error('The push service refused it: '+((j.results||[])[0]||'unknown reason'));
+      return j;
+    });
+  });
 }
 
 /* ---------- per-item merge ----------
@@ -2336,12 +2426,18 @@ function openSettings(){
         '<div class="f-block"><label class="f" for="'+dateFor('s-ts')+'">Back at school</label>'+dateField('s-ts',set.termStart)+'</div></div>'+
         '<p class="f-hint" style="margin-top:-6px">Defaults are NSW public schools (Eastern division): 18 Dec to 3 Feb. Private and Catholic schools often return around 28 Jan, so check yours.</p>'+
         '<div class="f-block" style="margin-top:12px"><label class="f" for="s-cap">Heavy day warning above</label><select id="s-cap">'+[4,5,6,7,8,9,10,11,12].map(function(n){ return '<option value="'+n*60+'"'+(set.cap===n*60?' selected':'')+'>'+n+' hours planned</option>'; }).join('')+'</select></div></div>';
-      var canN='Notification' in window, perm=canN? Notification.permission : 'unsupported';
-      h+='<div class="sec"><h3>'+ic('bell',15)+' Reminders</h3><div class="list-row"><div class="grow"><div class="t">Phone notifications</div><div class="s">'+
-        (!canN? 'Not available here. On iPhone and iPad, add Solstice to your home screen first.' : perm==='denied'? 'Blocked in your browser settings.' : 'Shows a system alert as well as the in-app banner.')+'</div></div>'+
-        '<label class="switch"><input type="checkbox" id="s-notify"'+(S.ui.notify&&perm==='granted'?' checked':'')+(canN&&perm!=='denied'?'':' disabled')+' aria-label="Phone notifications"></label></div>'+
-        '<p class="f-hint">Reminders fire while Solstice is open or was opened recently. iOS does not let web apps run in the background, so a reminder set for 3 pm will not buzz if the app has been closed all day.</p>'+
-        '<button class="btn sm" data-m="test" style="margin-top:8px">Send a test reminder</button></div>';
+      var canP=pushSupported(), perm='Notification' in window? Notification.permission : 'unsupported', on=pushOn(), signed=!!getSession();
+      var pstat=on? 'On. Reminders reach this device even when Solstice is closed, within about a minute.'
+        : !canP? (isIOS()&&!isStandalone()? 'On iPhone and iPad, add Solstice to your Home Screen (Share, then Add to Home Screen) and open it from there first.' : 'This browser cannot receive push notifications.')
+        : !signed? 'Sign in with Orbit first. Push reminders come from your account.'
+        : perm==='denied'? 'Notifications are blocked for Solstice. Turn them on in your phone settings.'
+        : 'Get reminders even when Solstice is closed.';
+      h+='<div class="sec"><h3>'+ic('bell',15)+' Reminders</h3><div class="list-row"><div class="grow"><div class="t">Push notifications</div><div class="s">'+pstat+'</div></div>'+
+        '<label class="switch"><input type="checkbox" id="s-push"'+(on?' checked':'')+((on||(canP&&signed&&perm!=='denied'))?'':' disabled')+' aria-label="Push notifications"></label></div>';
+      if(on&&syncState.k==='setup') h+='<p class="f-hint warn">Push reads your synced plan, so the holiday sync table has to be set up in Supabase before reminders can go out.</p>';
+      h+='<p class="f-hint">'+(on? 'While Solstice is open you also get an in-app banner. Reminders follow your plan as it syncs, so moving or ticking off an activity updates them.'
+        : 'Without push, reminders only fire while Solstice is open. iOS pauses web apps in the background, so late reminders show as missed when you come back.')+'</p>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+(on? '<button class="btn sm" data-m="testpush">Send a test push</button>' : '')+'<button class="btn sm ghost" data-m="test">Show an in-app reminder</button></div></div>';
       h+='<div class="sec"><h3>'+ic('moon',15)+' Appearance</h3><div class="seg" style="--n:3;--i:'+(['auto','dark','light'].indexOf(th))+'">'+
         [['auto','Match system'],['dark','Dark'],['light','Light']].map(function(o){ return '<button type="button" class="'+(th===o[0]?'active':'')+'" data-m="theme" data-v="'+o[0]+'">'+o[1]+'</button>'; }).join('')+'</div>'+
         '<div class="list-row" style="margin-top:12px;border:0;padding-bottom:0"><div class="grow"><div class="t">Date picker on this device</div><div class="s">Solstice\'s calendar works in every browser. The browser\'s own picker can fail to save dates in some.</div></div></div>'+
@@ -2360,12 +2456,14 @@ function openSettings(){
       sh.innerHTML=h; sh.scrollTop=y;
     }
     settingsDraw=draw;
+    if(getSession()&&pushSupported()) getVapid().catch(function(){});
     sh.addEventListener('click',function(e){
       var el=e.target.closest('[data-m]'); if(!el) return;
       var m=el.dataset.m, v=el.dataset.v;
       if(m==='close'){ closeSheet(bd); return; }
       if(m==='signin'){ closeSheet(bd); openSignIn(); return; }
-      if(m==='signout'){ signOut(); draw(); toast('Signed out. Your plan stays on this device.'); return; }
+      if(m==='signout'){ signOut().then(function(){ draw(); toast('Signed out. Your plan stays on this device.'); }); return; }
+      if(m==='testpush'){ el.disabled=true; el.textContent='Sending'; sendTestPush().then(function(){ toast('Test push sent. It should arrive in a few seconds.'); }).catch(function(e){ toast(e.message||'Test failed'); }).then(function(){ draw(); }); return; }
       if(m==='sync'){ syncAll().then(function(){ draw(); toast(syncState.k==='ok'?'Synced':syncState.msg); }); draw(); return; }
       if(m==='theme'){ S.ui.theme=v==='auto'? null : v; save('ui'); render(); draw(); return; }
       if(m==='dp'){ setDpMode(v); dpClose(); draw(); toast(v==='app'? 'Using Solstice\'s calendar on this device' : 'Using the browser\'s date picker on this device'); return; }
@@ -2404,6 +2502,11 @@ function openSettings(){
         S.settings.holStart=hs; S.settings.termStart=ts; touch(S.settings); save(); render(); return;
       }
       if(t.id==='s-cap'){ S.settings.cap=+t.value; touch(S.settings); save(); render(); return; }
+      if(t.id==='s-push'){
+        if(t.checked) enablePush().then(function(){ draw(); toast('Push notifications on for this device'); }).catch(function(e){ t.checked=false; draw(); toast(e.message||'Could not turn on push'); });
+        else disablePush().then(function(){ draw(); toast('Push notifications off for this device'); });
+        return;
+      }
       if(t.id==='s-notify'){
         if(!t.checked){ S.ui.notify=false; save('ui'); return; }
         Notification.requestPermission().then(function(p){ S.ui.notify=p==='granted'; save('ui'); draw(); toast(p==='granted'?'Notifications on':'Notifications not allowed'); });
@@ -2429,6 +2532,8 @@ function checkReminders(){
     var st=tmin(a.start), at=st-a.remind, end=st+Math.max(20,a.dur), k=remKey(a);
     if(snoozes[a.id]){ if(Date.now()>=snoozes[a.id]){ delete snoozes[a.id]; showRem(a.id); } return; }
     if(fired[k]) return;
+    /* with push on, a reminder that came due while the app was closed has already been pushed */
+    if(nm>=at && nm<end && pushOn() && nm-at>2){ fired[k]=Date.now(); changed=true; return; }
     if(nm>=at && nm<end){ fired[k]=Date.now(); changed=true; showRem(a.id); notify(a); }
     else if(nm>=end){ fired[k]=Date.now(); changed=true; }
   });
@@ -2442,14 +2547,15 @@ function paintRems(){
   activeRems=activeRems.filter(function(id){ var a=remAct(id); return a && !a.done; });
   var hd=document.querySelector('header.top'); if(hd) $rems.style.top=(hd.getBoundingClientRect().bottom+8)+'px';
   $rems.innerHTML=activeRems.map(function(id){
-    var a=remAct(id), c=catOf(a), m=tmin(a.start)-nowMin();
+    var a=remAct(id), c=catOf(a), m=tmin(a.start)-nowMin(), due=tmin(a.start)-(a.remind||0), late=nowMin()-due>2;
     return '<div class="rem '+hcls(c.hue)+'" role="alert"><div class="ic">'+ic('bell',17)+'</div><div class="grow"><div class="t">'+esc(a.title)+'</div>'+
-      '<div class="s">'+fmtTime(a.start)+' &middot; '+(m>0? inMins(m) : 'starting now')+' &middot; '+dur(a.dur)+'</div></div>'+
+      '<div class="s">'+(late? '<b style="color:var(--warn)">Missed: was due '+fmtTime(minToT(due))+'</b> &middot; '+(m>0? 'starts '+inMins(m) : 'on now') : fmtTime(a.start)+' &middot; '+(m>0? inMins(m) : 'starting now')+' &middot; '+dur(a.dur))+'</div></div>'+
       '<div class="acts"><button class="btn sm" data-r="done" data-id="'+id+'">Done</button><button class="btn sm ghost" data-r="snooze" data-id="'+id+'" aria-label="Snooze 10 minutes">10m</button>'+
       '<button class="icon-btn sm" data-r="x" data-id="'+id+'" aria-label="Dismiss">'+ic('x',15)+'</button></div></div>';
   }).join('');
 }
 function notify(a){
+  if(pushOn()) return; /* the push copy arrives with the same tag */
   if(!S.ui.notify||!('Notification' in window)||Notification.permission!=='granted') return;
   var m=tmin(a.start)-nowMin(), title=a.title, opts={body:(m>0? 'Starts '+inMins(m)+', at '+fmtTime(a.start) : 'Starting now')+' · '+catOf(a).name,tag:'solstice-'+a.id,icon:'icon-192.png',badge:'icon-192.png'};
   function direct(){ try{ new Notification(title,opts); }catch(e){} }
@@ -2495,7 +2601,7 @@ document.addEventListener('click',function(e){
     case 'goal-edit': var g=goalById(id); if(g) openGoal(g); return;
     case 'goal-sug': openGoal(null,GOAL_SUGS[+el.dataset.i]); return;
     case 'signin': openSignIn(); return;
-    case 'signout': confirmSheet('Sign out?','Your holiday plan stays on this device. Orbit data from the account is removed here.',[{l:'Sign out',fn:function(){ signOut(); toast('Signed out'); }}]); return;
+    case 'signout': confirmSheet('Sign out?','Your holiday plan stays on this device. Orbit data from the account is removed here.',[{l:'Sign out',fn:function(){ signOut().then(function(){ toast('Signed out'); }); }}]); return;
     case 'orbit-refresh':
       if(getSession()){ syncAll().then(function(){ toast(orbitErr? orbitErr : 'Orbit refreshed'); }); }
       else { toast(pullOrbitLocal()? 'Orbit refreshed' : 'No Orbit data in this browser'); render(); }
@@ -2545,7 +2651,7 @@ if(getSession()) syncState={k:'busy',msg:'Syncing'};
 pullOrbitLocal();
 render();
 checkReminders();
-if(getSession()){ lastSyncAll=Date.now(); syncAll(); }
+if(getSession()){ lastSyncAll=Date.now(); syncAll(); setTimeout(refreshPush,1500); }
 if('serviceWorker' in navigator && /^https?:/.test(location.protocol)){ window.addEventListener('load',function(){ navigator.serviceWorker.register('sw.js').catch(function(){}); }); }
 
 /* small hook for testing from the console */
